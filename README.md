@@ -10,6 +10,7 @@ Each release is a tag here with a GitHub Release attached, its complete source a
 |---|---|---|---|---|
 | [r115](https://github.com/Bradyok/novaos-boot-source/releases/tag/r115) | v2026.10, 10 patches (3 first-stage, 7 uboot-proper) | v2.15.0, unchanged | DHO800 / DHO900, MHO900 | `u-boot-rk3399-novaos-r115.tar.xz` |
 | [r131](https://github.com/Bradyok/novaos-boot-source/releases/tag/r131) | v2026.10, 11 patches (11 uboot-proper) | not part of it | DHO800 / DHO900, MHO900 | `u-boot-rk3399-novaos-r131.tar.xz` |
+| [r180](https://github.com/Bradyok/novaos-boot-source/releases/tag/r180) | v2026.10, 11 patches (11 uboot-proper) | not part of it | DHO800 / DHO900, MHO900 | `u-boot-rk3399-novaos-r180.tar.xz` |
 
 The kernel these boot loaders start is published in
 [novaos-kernel-source](https://github.com/Bradyok/novaos-kernel-source).
@@ -18,10 +19,11 @@ The kernel these boot loaders start is published in
 
 - **U-Boot proper, `chainload`** is the boot loader NovaOS releases ship. NovaOS installs it in the scope's `recovery`
   partition, where the scope's own boot loader starts it; the scope's own boot loaders and firmware stay in place.
-  The latest here is r131's, build `0a66aa1d326f`, U-Boot v2026.10 with 11 patches ([`r131/boot/uboot-proper/`](r131/boot/uboot-proper/)).
+  The latest here is r180's, build `0a66aa1d326f`, U-Boot v2026.10 with 11 patches ([`r180/boot/uboot-proper/`](r180/boot/uboot-proper/)).
 - **The card's first stage**, [`development/rk3399-first-stage/`](development/rk3399-first-stage/): build `7e3450e11aa6`: U-Boot TPL with U-Boot's own LPDDR4 init (no Rockchip DDR blob), which runs the memory at 856 MHz with the boards' own LPDDR4 timing set, SPL, TF-A v2.15.0 BL31 and U-Boot proper, all built from source (U-Boot v2026.10 with 19 patches, the first 11 the same as U-Boot proper's). Its archive is attached to the GitHub Release [`first-stage-7e3450e11aa6`](https://github.com/Bradyok/novaos-boot-source/releases/tag/first-stage-7e3450e11aa6).
   `idbloader.img` (U-Boot TPL and SPL) goes to card LBA 64 and `u-boot.itb` (TF-A BL31, U-Boot proper and its device
-  tree) to LBA 2048. It is in no release: no NovaOS release writes it to a card. A first stage written to a card
+  tree) to LBA 2048. No NovaOS release writes it to a card; the Debian 13 release (novaos-debian13) ships it, and its README
+  says how to write it, what has been tested and what has not. A first stage written to a card
   replaces the scope's own boot path, and a wrong one can leave the scope unable to boot until it is recovered over
   USB in Maskrom mode: save the card's head first (below).
 - **Retired:** the first stage of [`r115/boot/first-stage/`](r115/boot/first-stage/) was built and checked by its build's own gates and never ran on a scope. Do not write it to a card.

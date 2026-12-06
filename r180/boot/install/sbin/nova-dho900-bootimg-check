@@ -1,0 +1,82 @@
+#!/bin/sh
+# nova-dho900-bootimg-check - is this file a boot image Rigol's stock U-Boot can load? (DHO800/DHO900, MHO900)
+#
+#   nova-dho900-bootimg-check FILE
+#
+# THE ONE DEFINITION of the stock loader's limits: the LOADER_* lines below. tools/boot/rk_bootimg.py reads them out of
+# this file (it is the build-time half), so a limit changes in one place only. The loader copies the kernel to 0x00280000
+# and its reservation for it ends at 0x03A00000; ramdisk and second share the 0x04BF0000..0x07BF0000 buffer, `second`
+# starting at the ramdisk's 512-byte-aligned end; `recovery` is 0x20000 sectors.
+#
+# Run at install time, before anything is written, by every road a boot image reaches the card through on the unit
+# (nova-dho900-stageb-update check_bundle, nova-fwinstall installset_check); the PC's own install tools ask
+# rk_bootimg.check_loader_limits, which holds an image to the same limits. An image the build checked and that then
+# passed a signature is normally fine; this stops the one that is not (another builder, a limit moved) from reaching
+# `recovery`, where the loader would reject or overrun it at the next start.
+#
+# Exit 0: inside every limit. 2: refused, with the reason on stdout. 64: usage. Busybox-only: the initramfs of the network
+# install runs it too.
+
+LOADER_PAGE=2048
+LOADER_KERNEL_ADDR=0x00280000
+LOADER_RAMDISK_ADDR=0x04BF0000
+LOADER_KERNEL_LIMIT=0x03A00000
+LOADER_RAMDISK_SECOND_LIMIT=0x03000000
+LOADER_RECOVERY_BYTES=0x04000000
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+say() { echo "bootimg-check: $*"; }
+refuse() { say "REFUSED ${F##*/}: $*"; exit 2; }
+u32() { od -An -tu4 -j "$1" -N 4 "$F" 2>/dev/null | tr -d ' '; }
+
+[ $# -eq 1 ] || { echo "usage: nova-dho900-bootimg-check FILE" >&2; exit 64; }
+F=$1
+[ -f "$F" ] || refuse "no such file"
+BYTES=$(wc -c < "$F" | tr -d ' ')
+[ "$BYTES" -le $((LOADER_RECOVERY_BYTES)) ] || refuse "$BYTES bytes; \`recovery\` holds $((LOADER_RECOVERY_BYTES))"
+[ "$(dd if="$F" bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || refuse "not an ANDROID! boot image"
+KS=$(u32 8); RS=$(u32 16); SS=$(u32 24); PG=$(u32 36)
+for v in "$KS" "$RS" "$SS" "$PG"; do
+    case "$v" in ''|*[!0-9]*) refuse "its header cannot be read" ;; esac
+done
+[ "$PG" = "$((LOADER_PAGE))" ] || refuse "page size $PG; the loader reads $((LOADER_PAGE))"
+[ "$KS" -gt 0 ] || refuse "no kernel section"
+[ "$SS" -gt 0 ] || refuse "no second section (the loader takes the device tree from it)"
+for v in "$KS" "$RS" "$SS"; do
+    [ $((v % 4)) = 0 ] || refuse "section sizes $KS/$RS/$SS: the loader's hash engine reads whole words"
+done
+pad() { echo $(( ($1 + LOADER_PAGE - 1) / LOADER_PAGE * LOADER_PAGE )); }
+NEED=$(( LOADER_PAGE + $(pad "$KS") + $(pad "$RS") + SS ))
+[ "$BYTES" -ge "$NEED" ] || refuse "$BYTES bytes, but its header needs $NEED"
+
+# ramdisk + second share the loader's buffer, `second` at the ramdisk's 512-byte-aligned end
+RS_AL=$(( (RS + 511) / 512 * 512 ))
+[ $((RS_AL + SS)) -le $((LOADER_RAMDISK_SECOND_LIMIT)) ] \
+    || refuse "ramdisk + second = $((RS_AL + SS)) bytes, over the loader's $((LOADER_RAMDISK_SECOND_LIMIT))"
+
+# The kernel section: an arm64 Image, or (a chain image: its header's command-line field names its FIT) a U-Boot proper
+KHEAD=$(od -An -tx1 -j "$LOADER_PAGE" -N 2 "$F" | tr -d ' \n')
+[ "$KHEAD" != 1f8b ] || refuse "kernel: gzip; this loader jumps into the payload raw (Image, not Image.gz)"
+MAGIC=$(od -An -tx1 -j $((LOADER_PAGE + 0x38)) -N 4 "$F" | tr -d ' \n')
+END=$(( LOADER_KERNEL_ADDR + KS ))
+if [ "$MAGIC" = 41524d64 ]; then
+    TEXT_LO=$(u32 $((LOADER_PAGE + 8))); TEXT_HI=$(u32 $((LOADER_PAGE + 12)))
+    SIZE_LO=$(u32 $((LOADER_PAGE + 16))); SIZE_HI=$(u32 $((LOADER_PAGE + 20)))
+    for v in "$TEXT_LO" "$TEXT_HI" "$SIZE_LO" "$SIZE_HI"; do
+        case "$v" in ''|*[!0-9]*) refuse "kernel: its Image header cannot be read" ;; esac
+    done
+    [ "$TEXT_LO" = 0 ] && [ "$TEXT_HI" = 0 ] || refuse "kernel: text_offset is not 0"
+    [ "$SIZE_HI" = 0 ] || refuse "kernel: image_size over 4 GiB"
+    [ "$SIZE_LO" -le "$KS" ] || END=$(( LOADER_KERNEL_ADDR + SIZE_LO ))
+else
+    case " $(dd if="$F" bs=64 skip=1 count=8 2>/dev/null | tr -d '\000') " in
+        *" nova.fit="*) ;;
+        *) refuse "kernel: no arm64 Image magic at +0x38, and the header names no FIT" ;;
+    esac
+fi
+[ "$END" -le $((LOADER_KERNEL_LIMIT)) ] \
+    || refuse "kernel: ends at $END, past the loader's reservation $((LOADER_KERNEL_LIMIT))"
+say "ok ${F##*/}: kernel $KS, ramdisk $RS, second $SS, $BYTES bytes"
+exit 0
